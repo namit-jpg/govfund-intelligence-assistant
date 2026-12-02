@@ -133,18 +133,14 @@ async function downloadFile(path, filename, button) {
 
 function pageHead(eyebrow, title, lede, actions = "") {
   return `<header class="page-head">
-    <div>
-      <p class="eyebrow">${esc(eyebrow)}</p>
-      <h1>${esc(title)}</h1>
-      ${lede ? `<p class="lede">${lede}</p>` : ""}
-    </div>
+    <h1>${esc(title)}</h1>
     ${actions ? `<div class="head-actions">${actions}</div>` : ""}
   </header>`;
 }
 
 function card(title, body, sub = "", extraClass = "") {
   return `<section class="card ${extraClass}">
-    ${title ? `<div class="card-head"><h2>${esc(title)}</h2>${sub ? `<span class="sub">${sub}</span>` : ""}</div>` : ""}
+    ${title ? `<div class="card-head"><h2>${esc(title)}</h2></div>` : ""}
     ${body}
   </section>`;
 }
@@ -413,18 +409,10 @@ const trackerColumns = [
 // ---------------------------------------------------------------- system status (sidebar)
 
 async function loadStatus() {
-  const box = document.querySelector("#systemStatus");
   try {
-    const [config, ai] = await Promise.all([api("/ingestion/config"), api("/ai/status")]);
-    state.config = config;
-    const model = (ai.message.match(/\(([^)]+)\)/) || [])[1];
-    box.innerHTML = `
-      <div class="status-line ${config.fec.enabled ? "ok" : "off"}"><span class="dot"></span><span>OpenFEC ${config.fec.enabled ? "connected" : "not configured"}</span></div>
-      <div class="status-line ok"><span class="dot"></span><span>Texas Ethics file import</span></div>
-      <div class="status-line ${ai.enabled ? "ok" : "off"}"><span class="dot"></span><span>${ai.enabled ? `Claude ${esc(prettyModel(model))}` : "AI not configured"}</span></div>
-      <div class="provider">Provided by Share Good Tech</div>`;
+    state.config = await api("/ingestion/config");
   } catch {
-    box.innerHTML = `<div class="status-line off"><span class="dot"></span><span>API unreachable</span></div><div class="provider">Provided by Share Good Tech</div>`;
+    state.config = null;
   }
 }
 
@@ -482,10 +470,10 @@ async function renderOverview() {
   page.innerHTML = `
     ${pageHead("Dashboard", "Overview", "Every record stored in the portal, across all FEC pulls, tracker runs and Texas imports. Totals are point-in-time aggregates, not live FEC totals.", actions)}
     <section class="kpis">
-      <div class="kpi hero"><div class="label">Total contributions on file</div><div class="value">${esc(moneyShort(k.total_contribution_amount))}</div><div class="hint">${esc(num(k.total_records))} records${firstMonth ? ` · ${esc(fmtMonth(firstMonth))} to ${esc(fmtMonth(lastMonth))}` : ""}</div></div>
-      <div class="kpi"><div class="label">Recipients</div><div class="value">${esc(num(k.unique_recipients))}</div><div class="hint">Committees, candidates, filers</div></div>
-      <div class="kpi"><div class="label">Employer signals</div><div class="value">${esc(num(k.unique_employer_company_signals))}</div><div class="hint">As reported by contributors</div></div>
-      <div class="kpi"><div class="label">Contributors</div><div class="value">${esc(num(k.unique_contributors))}</div><div class="hint">Distinct reported names</div></div>
+      <div class="kpi hero"><div class="label">Total contributions on file</div><div class="value">${esc(moneyShort(k.total_contribution_amount))}</div></div>
+      <div class="kpi"><div class="label">Recipients</div><div class="value">${esc(num(k.unique_recipients))}</div></div>
+      <div class="kpi"><div class="label">Employer signals</div><div class="value">${esc(num(k.unique_employer_company_signals))}</div></div>
+      <div class="kpi"><div class="label">Contributors</div><div class="value">${esc(num(k.unique_contributors))}</div></div>
     </section>
     <div class="stat-strip">
       <span>FEC records <b>${esc(num(k.fec_records))}</b></span>
@@ -711,10 +699,10 @@ async function renderTracker() {
         <div class="card-head"><h2>New monitoring list</h2></div>
         <form id="trackerForm" class="form-grid">
           <label class="span-all">Name<input name="name" value="${esc(defaultName)}" /></label>
-          <label class="span-all">Businesses and employer signals <span class="help">One per line, e.g. Nabors, Raba Kistner</span><textarea name="businesses" rows="3"></textarea></label>
-          <label class="span-all">Legislators, recipients and PACs <span class="help">One per line</span><textarea name="recipients" rows="3"></textarea></label>
-          <label>Committee IDs <span class="help">e.g. C00010603</span><textarea name="committee_ids" rows="2"></textarea></label>
-          <label>Candidate IDs <span class="help">e.g. H8TX07181</span><textarea name="candidate_ids" rows="2"></textarea></label>
+          <label class="span-all">Businesses and employer signals<textarea name="businesses" rows="3" placeholder="One per line, e.g. Nabors"></textarea></label>
+          <label class="span-all">Legislators, recipients and PACs<textarea name="recipients" rows="3" placeholder="One per line"></textarea></label>
+          <label>Committee IDs<textarea name="committee_ids" rows="2" placeholder="C00010603"></textarea></label>
+          <label>Candidate IDs<textarea name="candidate_ids" rows="2" placeholder="H8TX07181"></textarea></label>
           <label>From<input name="date_from" type="date" /></label>
           <label>To<input name="date_to" type="date" /></label>
           <label>Cycle<input name="cycle" placeholder="2026" inputmode="numeric" /></label>
@@ -726,14 +714,8 @@ async function renderTracker() {
         </form>
       </section>
       <section class="card">
-        <div class="card-head"><h2>Saved trackers</h2><span class="sub">${esc(num(watchlists.length))} total · scheduled runs check hourly</span></div>
+        <div class="card-head"><h2>Saved trackers</h2></div>
         ${list}
-        <div class="steps" style="margin-top:18px">
-          <div class="step"><b><i>1</i>Choose targets</b>Businesses, legislators, PACs, committees.</div>
-          <div class="step"><b><i>2</i>Set the window</b>Monthly monitoring or a historical range.</div>
-          <div class="step"><b><i>3</i>Review matches</b>Source IDs and match confidence for each record.</div>
-          <div class="step"><b><i>4</i>Export</b>An Excel evidence pack for client review.</div>
-        </div>
       </section>
     </div>
     <div id="trackerEvidence"></div>
@@ -921,7 +903,7 @@ async function renderFec() {
     ${fecEnabled === false ? `<div class="note warn">OpenFEC is not configured on this deployment.</div>` : ""}
     <div class="grid split">
       <section class="card">
-        <div class="card-head"><h2>New query</h2><span class="sub">Name an employer, committee or candidate, or a single cycle</span></div>
+        <div class="card-head"><h2>New query</h2></div>
         <form id="fecForm" class="form-grid">
           <label>Employer signal<input name="contributor_employer" placeholder="e.g. Nabors" /></label>
           <label>Contributor name<input name="contributor_name" /></label>
@@ -947,7 +929,7 @@ async function renderFec() {
         </div>
       </section>
     </div>
-    <section class="card"><div class="card-head"><h2>Snapshot records</h2><span class="sub" id="fecCaption"></span></div><div id="fecTable"></div></section>
+    <section class="card"><div class="card-head"><h2>Snapshot records</h2></div><div id="fecTable"></div></section>
     <div class="grid two" id="fecCharts"></div>
   `;
   await loadRuns();
@@ -1025,8 +1007,7 @@ function renderRunDetail() {
         metric("Already stored", num(d.duplicate_count)),
       ].join("")
     : empty("No snapshot selected");
-  document.querySelector("#fecCaption").textContent = d ? `Snapshot #${d.id} · ${fmtDateTime(d.started_at)} · first ${num(rows.length)} rows` : "";
-  const warning = future
+    const warning = future
     ? `<div class="note warn" style="margin-bottom:12px">${num(future)} row${future === 1 ? " has a" : "s have a"} transaction date after today. They are kept as OpenFEC reported them; check the source records before drawing conclusions.</div>`
     : "";
   document.querySelector("#fecTable").innerHTML = warning + table(rows, txnColumns, { emptyTitle: "No records in this snapshot" });
