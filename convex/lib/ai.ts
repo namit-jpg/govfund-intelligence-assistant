@@ -1,4 +1,5 @@
 // Port of backend/services/ai_service.py and compliance_guard.py
+import Anthropic from "@anthropic-ai/sdk";
 import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
 import * as A from "./analytics";
@@ -57,11 +58,11 @@ export function checkQuestion(question: string) {
 }
 
 export function aiStatus() {
-  const configured = Boolean(process.env.OPENAI_API_KEY);
+  const configured = Boolean(process.env.ANTHROPIC_API_KEY);
   return {
     enabled: configured,
     web_context_enabled: configured,
-    message: configured ? "OpenAI-backed briefing is configured." : "AI is not configured. Add OPENAI_API_KEY to enable AI briefing.",
+    message: configured ? `Claude-backed briefing is configured (${process.env.ANTHROPIC_MODEL || DEFAULT_MODEL}).` : "AI is not configured. Add ANTHROPIC_API_KEY to enable AI briefing.",
   };
 }
 
@@ -325,67 +326,85 @@ async function liveFecFallback(ctx: Ctx, question: string, facts: Record<string,
   }
 }
 
-function extractResponseText(payload: any): string {
-  if (payload.output_text) return String(payload.output_text);
-  const parts: string[] = [];
-  for (const item of payload.output || []) {
-    if (item.type !== "message") continue;
-    for (const content of item.content || []) if (["output_text", "text"].includes(content.type) && content.text) parts.push(String(content.text));
-  }
-  return parts.join("\n").trim();
-}
+export const DEFAULT_MODEL = "claude-haiku-5-5";
+const MAX_PAUSE_RESUMES = 3;
 
-function extractCitations(payload: any) {
-  const citations: { title?: string; url: string }[] = [];
-  for (const item of payload.output || []) {
-    if (item.type !== "message") continue;
-    for (const content of item.content || [])
-      for (const a of content.annotations || []) if (a.type === "url_citation") citations.push({ title: a.title, url: a.url });
-  }
-  for (const s of payload.sources || []) if (s.url) citations.push({ title: s.title, url: s.url });
-  const seen = new Set<string>();
-  return citations.filter((c) => c.url && !seen.has(c.url) && seen.add(c.url)).slice(0, 10);
-}
+const SYSTEM_PROMPT =
+  "You are a senior campaign-finance intelligence analyst for a client-facing portal. " +
+  "Your job is to produce insight-rich, client-useful analysis from local FEC/TEC records plus clearly labeled public web context. " +
+  "Be specific, strategic, candid about gaps, non-accusatory, and useful for an executive or legal review audience.";
 
-async function buildWebContext(question: string, facts: Record<string, any>) {
-  if (!process.env.OPENAI_API_KEY) return { enabled: false, status: "disabled", summary: "", citations: [] };
-  const terms = facts.context?.question_terms || [];
-  const evidenceCount = facts.matching_record_count || facts.normalized_records_available || 0;
-  const prompt =
-    "Search the web for recent, reputable public context that could make the answer more insightful. " +
-    "Prioritize independent news coverage, local political reporting, campaign-finance trackers, watchdog/nonprofit sources, public-record explainers, and official government records. " +
-    "Useful examples include OpenSecrets, FollowTheMoney, Ballotpedia, FEC pages, state ethics portals, reputable local news, national political news, and public affairs reporting. " +
-    "Avoid relying primarily on company websites, campaign marketing pages, press releases, or generic corporate bios unless they are needed only to identify an entity. " +
-    "Do not claim any contribution happened unless it appears in the provided local FEC/TEC facts. " +
-    "Clearly separate public background context from verified contribution facts, but include useful strategic context: office sought, public profile, policy areas, industry relevance, controversies if reported by reputable sources, and likely aliases/committees to search next. " +
-    "Focus on the named people, companies, PACs, committees, offices, and policy topics in the question. " +
-    "Return a detailed context memo with citations, not a short answer. Prefer third-party and public-record citations over self-published company/campaign pages. Do not make accusations.\n\n" +
+function analystInstructions(question: string, facts: Record<string, any>, includeWeb: boolean) {
+  const webGuidance = includeWeb
+    ? "You have a web_search tool. Use it for recent, reputable public context: independent news, local political reporting, campaign-finance trackers (OpenSecrets, FollowTheMoney, Ballotpedia), FEC pages, state ethics portals and public-affairs reporting. " +
+      "Prefer third-party and public-record sources over company or campaign marketing pages. Focus on the named people, companies, PACs, committees, offices and policy topics, and on likely aliases or committees to search next. " +
+      "Never treat web results as contribution evidence: a contribution is only established if it appears in the local facts. "
+    : "Web search was not requested for this question; say so in the Public Web Context section. ";
+  return (
+    "Answer like a sharp campaign-finance intelligence analyst, not a database narrator. " +
+    "Use local public-record facts for donation/transaction claims. " +
+    "If facts.selection_method is tracked_watchlist_records, lead with 'Based on tracked records' and explain the tracker run date/counts. " +
+    webGuidance +
+    "Use facts.live_fec_lookup to explain whether a live OpenFEC lookup was attempted, completed, skipped, or failed. " +
+    "Start with a direct answer. If local contribution facts do not answer the question, say that clearly, then use public context to explain what is known and what exact data pull would close the gap. " +
+    "Use source_record_id values as evidence references when discussing specific records. " +
+    "Do not invent records, use general model knowledge as evidence, or infer donor intent. " +
+    "Do not allege bribery, corruption, pay-to-play, illegality, or direct corporate donations unless a provided source explicitly proves that. " +
+    "When FEC employer fields are relevant, call them employer/company signals reported by individual contributors. " +
+    "Write a client-ready analyst memo, roughly 900-1,500 words when enough facts/context exist. " +
+    "Each section should contain multiple detailed bullets or short paragraphs, not one-line observations. " +
+    "For each major claim, explain what was observed, why it may matter, what source or record supports it, and what uncertainty remains. " +
+    "Use named entities, amounts, dates/months, source IDs, local record counts, industry context, public-policy relevance, and concrete next research steps. " +
+    "Make comparisons where possible: who appears more active, which recipients recur, whether activity is concentrated or diffuse, whether timing looks clustered, and whether a pattern is likely a data-coverage issue. " +
+    "Avoid generic boilerplate. In the Public Web Context section, cite the URLs you used as markdown links. " +
+    `Return markdown with exactly these sections as level-2 headings: ${BRIEF_SECTIONS.join(", ")}.\n\n` +
     `Question: ${question}\n` +
-    `Extracted local-data terms: ${JSON.stringify(terms)}\n` +
-    `Local matching record count: ${evidenceCount}\n` +
-    `Local top recipients: ${JSON.stringify((facts.top_recipients || []).slice(0, 5))}\n` +
-    `Local top employer/company signals: ${JSON.stringify((facts.top_employer_company_signals || []).slice(0, 5))}`;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 90_000);
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      signal: controller.signal,
-      headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: process.env.OPENAI_WEB_MODEL || process.env.OPENAI_MODEL || "gpt-5-mini",
-        tools: [{ type: process.env.OPENAI_WEB_SEARCH_TOOL || "web_search" }],
-        tool_choice: "auto",
-        input: prompt,
-      }),
-    });
-    clearTimeout(timer);
-    if (!response.ok) return { enabled: true, status: "error", summary: "", citations: [], error: `Web context failed with HTTP ${response.status}.` };
-    const payload = await response.json();
-    return { enabled: true, status: "ok", summary: extractResponseText(payload).slice(0, 12000), citations: extractCitations(payload) };
-  } catch (error) {
-    return { enabled: true, status: "error", summary: "", citations: [], error: String((error as Error).message || error) };
+    `Facts JSON: ${JSON.stringify(facts)}`
+  );
+}
+
+function collectCitations(content: Anthropic.ContentBlock[]) {
+  const out: { title?: string | null; url: string }[] = [];
+  for (const block of content) {
+    if (block.type === "text") {
+      for (const c of block.citations || []) if (c.type === "web_search_result_location") out.push({ title: c.title, url: c.url });
+    } else if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
+      for (const r of block.content) if (r.type === "web_search_result") out.push({ title: r.title, url: r.url });
+    }
   }
+  const seen = new Set<string>();
+  return out.filter((c) => c.url && !seen.has(c.url) && seen.add(c.url)).slice(0, 12);
+}
+
+/** One Claude call: local facts in the prompt, Anthropic's server-side web search for public context. */
+async function runAnalyst(question: string, facts: Record<string, any>, includeWeb: boolean) {
+  const client = new Anthropic();
+  const model = process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
+  const messages: Anthropic.MessageParam[] = [{ role: "user", content: analystInstructions(question, facts, includeWeb) }];
+  const tools: Anthropic.ToolUnion[] = includeWeb ? [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }] : [];
+  const content: Anthropic.ContentBlock[] = [];
+  let message: Anthropic.Message | null = null;
+  for (let attempt = 0; attempt <= MAX_PAUSE_RESUMES; attempt++) {
+    const stream = client.messages.stream({ model, max_tokens: 16000, system: SYSTEM_PROMPT, messages, tools });
+    message = await stream.finalMessage();
+    content.push(...message.content);
+    if (message.stop_reason !== "pause_turn") break;
+    // A long server-tool turn paused: send it back so Claude can continue where it stopped.
+    messages.push({ role: "assistant", content: message.content });
+  }
+  if (!message) throw new Error("No response from Claude.");
+  if (message.stop_reason === "refusal") throw new Error("Claude declined to answer this question.");
+  const text = content
+    .filter((b): b is Anthropic.TextBlock => b.type === "text")
+    .map((b) => b.text)
+    .join("")
+    .trim();
+  const searches = content.filter((b) => b.type === "server_tool_use").length;
+  const citations = collectCitations(content);
+  const webContext = includeWeb
+    ? { enabled: true, status: "ok", searches, citations }
+    : { enabled: false, status: "not_requested", searches: 0, citations: [] };
+  return { text, model, webContext, truncated: message.stop_reason === "max_tokens" };
 }
 
 export async function generateBrief(ctx: Ctx, question: string, filtersIn: Record<string, any>, insightType = "custom_question"): Promise<Record<string, any>> {
@@ -393,8 +412,8 @@ export async function generateBrief(ctx: Ctx, question: string, filtersIn: Recor
   if (!guard.allowed) {
     return { enabled: true, mode: "compliance_block", message: guard.safe_alternative, output_text: guard.safe_alternative, facts: [], compliance_footer: FOOTER };
   }
-  if (!process.env.OPENAI_API_KEY) {
-    return { enabled: false, mode: "disabled", message: "AI is not configured. Add OPENAI_API_KEY to enable AI briefing.", output_text: "", facts: [], compliance_footer: FOOTER };
+  if (!process.env.ANTHROPIC_API_KEY) {
+    return { enabled: false, mode: "disabled", message: "AI is not configured. Add ANTHROPIC_API_KEY to enable AI briefing.", output_text: "", facts: [], compliance_footer: FOOTER };
   }
   const filters = { ...(filtersIn || {}) };
   const includeWeb = filters.include_web_context !== false;
@@ -416,82 +435,32 @@ export async function generateBrief(ctx: Ctx, question: string, filtersIn: Recor
     if (["completed", "partial"].includes(liveLookup.status)) facts = await buildQuestionFacts(ctx, question, filters);
   }
   facts.live_fec_lookup = liveLookup;
-  const webContext = includeWeb ? await buildWebContext(question, facts) : { enabled: false, status: "not_requested", summary: "", citations: [] };
-  facts.web_context = webContext;
-  const modelName = process.env.OPENAI_MODEL || "gpt-5-mini";
   try {
-    const userPrompt =
-      "Answer like a sharp campaign-finance intelligence analyst, not a database narrator. " +
-      "Use local public-record facts for donation/transaction claims. " +
-      "If facts.selection_method is tracked_watchlist_records, lead with 'Based on tracked records' and explain the tracker run date/counts. " +
-      "Use web_context for broader strategic context, entity background, issue relevance, likely aliases, committees, offices, and next research angles. " +
-      "Use facts.live_fec_lookup to explain whether a live OpenFEC lookup was attempted, completed, skipped, or failed. " +
-      "Do not treat web/news context as verified contribution evidence, but do use it to make the analysis more insightful. " +
-      "Start with a direct answer. If local contribution facts do not answer the question, say that clearly, then use web context to explain what is known publicly and what exact data pull would close the gap. " +
-      "Use source_record_id values as evidence references when discussing specific records. " +
-      "Do not invent records, use general model knowledge as evidence, or infer donor intent. " +
-      "Do not allege bribery, corruption, pay-to-play, illegality, or direct corporate donations unless a provided source explicitly proves that. " +
-      "When FEC employer fields are relevant, call them employer/company signals reported by individual contributors. " +
-      "Be substantially more verbose than a short summary. Write a client-ready analyst memo, roughly 900-1,500 words when enough facts/context exist. " +
-      "Each section should contain multiple detailed bullets or short paragraphs, not one-line observations. " +
-      "For each major claim, explain: what was observed, why it may matter, what source or record supports it, and what uncertainty remains. " +
-      "Use named entities, amounts, dates/months, source IDs, local record counts, industry context, public-policy relevance, and concrete next research steps. " +
-      "Make comparisons where possible: who appears more active, which recipients recur, whether activity is concentrated or diffuse, whether the timing looks clustered, and whether the pattern is likely a data-coverage issue. " +
-      "Avoid generic boilerplate. Make the output feel like something a public affairs, government relations, or legal/compliance team could actually use. " +
-      "For the Relevant Public Context section, cite web URLs from web_context.citations when available and say if web context failed or was not requested. " +
-      `Return markdown with exactly these sections: ${BRIEF_SECTIONS.join(", ")}.\n\n` +
-      `Question: ${question}\n` +
-      `Facts JSON: ${JSON.stringify(facts)}`;
-    const body: Record<string, any> = {
-      model: modelName,
-      messages: [
-        {
-          role: "system",
-          content:
-            "You are a senior campaign-finance intelligence analyst for a client-facing portal. " +
-            "Your job is to produce insight-rich, client-useful analysis from local FEC/TEC records plus clearly labeled public web context. " +
-            "Be specific, strategic, candid about gaps, non-accusatory, and useful for an executive or legal review audience.",
-        },
-        { role: "user", content: userPrompt },
-      ],
-    };
-    if (!modelName.toLowerCase().startsWith("gpt-5")) body.temperature = 0.05;
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) throw new Error(`OpenAI returned HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    const payload = await response.json();
-    const output: string = payload.choices?.[0]?.message?.content || "";
+    const result = await runAnalyst(question, facts, includeWeb);
+    facts.web_context = result.webContext;
     const sourceIds = [...(facts.high_value_records || []), ...(facts.evidence_sample_records || []), ...(facts.evidence_sample_high_value_records || [])]
       .map((r: any) => r.source_record_id)
       .filter(Boolean);
     await ctx.runMutation(internal.db.storeInsightRun, {
       insight_type: insightType,
       input_json: toJson({ filters }),
-      output_text: output,
+      output_text: result.text,
       source_record_ids_json: toJson(sourceIds),
-      model_name: modelName,
+      model_name: result.model,
     });
     return {
       enabled: true,
-      mode: "openai",
-      message: "AI briefing generated from selected ingested records.",
-      output_text: output,
+      mode: "anthropic",
+      message: result.truncated ? "AI briefing was cut off at the length limit." : "AI briefing generated from selected ingested records.",
+      output_text: result.text,
       facts,
-      web_context: webContext,
+      web_context: result.webContext,
       compliance_footer: FOOTER,
     };
   } catch (error) {
-    return {
-      enabled: true,
-      mode: "error",
-      message: `AI generation failed: ${(error as Error).message}`,
-      output_text: "",
-      facts,
-      web_context: webContext,
-      compliance_footer: FOOTER,
-    };
+    let detail = (error as Error).message || String(error);
+    if (error instanceof Anthropic.RateLimitError) detail = "Claude is rate limited right now. Try again in a minute.";
+    else if (error instanceof Anthropic.AuthenticationError) detail = "The Anthropic API key was rejected.";
+    return { enabled: true, mode: "error", message: `AI generation failed: ${detail}`, output_text: "", facts, web_context: null, compliance_footer: FOOTER };
   }
 }

@@ -11,10 +11,12 @@
     "dev": "convex dev",
     "typecheck": "tsc --noEmit -p convex",
     "test": "node --test --experimental-strip-types tests-convex/",
-    "upload:dev": "npx @convex-dev/static-hosting upload --dist web --no-spa",
-    "deploy": "npx @convex-dev/static-hosting deploy --dist web --skip-build --no-spa"
+    "upload:dev": "npm run build && npx @convex-dev/static-hosting upload --dist dist --no-spa",
+    "deploy": "npx @convex-dev/static-hosting deploy --dist dist --build-command \"npm run build\" --no-spa",
+    "build": "node scripts/build-web.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
     "@convex-dev/static-hosting": "^0.2.2",
     "convex": "^1.51.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"

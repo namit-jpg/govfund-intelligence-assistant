@@ -167,7 +167,7 @@ http.route({
 
 route("GET", "/ingestion/config", async () => {
   const fec = Boolean(process.env.FEC_API_KEY);
-  const ai = Boolean(process.env.OPENAI_API_KEY);
+  const ai = Boolean(process.env.ANTHROPIC_API_KEY);
   return {
     fec: {
       mode: "api",
@@ -184,7 +184,7 @@ route("GET", "/ingestion/config", async () => {
     },
     ai: {
       enabled: ai,
-      status_message: ai ? "OpenAI-backed briefing is configured." : "AI is not configured. Add OPENAI_API_KEY to enable AI briefing.",
+      status_message: ai ? "Claude-backed briefing is configured." : "AI is not configured. Add ANTHROPIC_API_KEY to enable AI briefing.",
     },
   };
 });
