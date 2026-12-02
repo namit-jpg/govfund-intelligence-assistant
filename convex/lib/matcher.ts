@@ -83,7 +83,7 @@ export function matchTransactionToWatchlist(transaction: Record<string, any>, wa
       }
     }
   }
-  for (const key of ["contributor_employer", "recipient_name", "candidate_name"]) {
+  for (const key of ["contributor_employer", "recipient_name", "candidate_name", "committee_name", "contributor_entity_name"]) {
     const value = transaction[key];
     if (!value) continue;
     const match = exactMatch(value, entities) || fuzzyMatch(value, entities) || containsMatch(value, entities);

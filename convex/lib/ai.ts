@@ -293,8 +293,8 @@ function safeLiveFecQuery(question: string, facts: Record<string, any>) {
   const query: Record<string, any> = { source_system: "FEC", per_page: 100, max_records: 100 };
   if (context.cycle) query.two_year_transaction_period = String(context.cycle);
   const first = terms[0];
-  if (first.toUpperCase().startsWith("C")) query.committee_id = first;
-  else if (/^[A-Za-z]\d+$/.test(first)) query.candidate_id = first;
+  if (/^C\d{8}$/i.test(first)) query.committee_id = first;
+  else if (/^[HSP]\d[A-Z0-9]{7}$/i.test(first)) query.candidate_id = first;
   else if (context.question_focus === "employer") query.contributor_employer = first;
   else return null;
   return query;

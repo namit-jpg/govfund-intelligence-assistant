@@ -551,6 +551,32 @@ export const createWatchlist = internalMutation({
   },
 });
 
+export const addWatchlistEntities = internalMutation({
+  args: { watchlistId: v.number(), entities: v.array(v.any()) },
+  handler: async (ctx, { watchlistId, entities }) => {
+    const watchlist = await byNumericId(ctx, "watchlists", watchlistId);
+    if (!watchlist) return null;
+    const existing = new Set((await watchlistEntities(ctx, watchlistId)).map((e) => normalizeName(e.entity_name)));
+    for (const entity of entities) {
+      const name = String(entity.entity_name || "").trim();
+      if (!name || existing.has(normalizeName(name))) continue;
+      const notes: Record<string, string> = {};
+      for (const key of ["candidate_id", "committee_id", "filer_id"]) if (entity[key]) notes[key] = String(entity[key]);
+      await ctx.db.insert("watchlist_entities", {
+        id: await nextId(ctx, "watchlist_entities"),
+        watchlist_id: watchlistId,
+        entity_type: String(entity.entity_type || "RECIPIENT").toUpperCase(),
+        entity_name: name,
+        normalized_entity_name: normalizeName(name),
+        notes: Object.keys(notes).length ? JSON.stringify(notes) : null,
+      });
+      existing.add(normalizeName(name));
+    }
+    await ctx.db.patch(watchlist._id, { updated_at: nowIso() });
+    return await serializeWatchlist(ctx, await byNumericId(ctx, "watchlists", watchlistId));
+  },
+});
+
 export const listWatchlists = internalQuery({
   args: {},
   handler: async (ctx) => {

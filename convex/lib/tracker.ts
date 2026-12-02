@@ -47,7 +47,8 @@ function entityClauses(watchlist: Watchlist): WatchlistEntityClause[] {
 export function baseWatchlistFilters(watchlist: Watchlist): Filters {
   const f = watchlist.filters || {};
   return {
-    source_system: "FEC",
+    // Trackers cover every source (FEC and Texas Ethics imports) unless their filters name one.
+    source_system: f.source_system || null,
     min_date: watchlist.date_from || f.date_from || f.min_date || null,
     max_date: watchlist.date_to || f.date_to || f.max_date || null,
     min_amount: watchlist.min_amount ?? f.min_amount ?? null,
@@ -75,8 +76,8 @@ function fecQueriesForWatchlist(watchlist: Watchlist) {
     query.per_page = 100;
     if (base.cycle) query.two_year_transaction_period = String(base.cycle);
     if (["EMPLOYER_SIGNAL", "COMPANY_SIGNAL", "BUSINESS"].includes(type)) query.contributor_employer = entity.entity_name;
-    else if (notes.committee_id || entity.entity_name.toUpperCase().startsWith("C")) query.committee_id = notes.committee_id || entity.entity_name.trim();
-    else if (notes.candidate_id || /^[A-Za-z]\d+$/.test(entity.entity_name)) query.candidate_id = notes.candidate_id || entity.entity_name.trim();
+    else if (notes.committee_id || /^C\d{8}$/i.test(entity.entity_name.trim())) query.committee_id = notes.committee_id || entity.entity_name.trim();
+    else if (notes.candidate_id || /^[HSP]\d[A-Z0-9]{7}$/i.test(entity.entity_name.trim())) query.candidate_id = notes.candidate_id || entity.entity_name.trim();
     else continue;
     queries.push(query);
   }

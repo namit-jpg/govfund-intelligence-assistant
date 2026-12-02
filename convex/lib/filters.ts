@@ -85,14 +85,20 @@ function matchesWatchlistEntities(row: Record<string, any>, entities: WatchlistE
     const type = (entity.entity_type || "").toUpperCase();
     if (["EMPLOYER_SIGNAL", "COMPANY_SIGNAL", "BUSINESS"].includes(type)) {
       if (ilike(row.contributor_employer, name) || ilike(row.contributor_entity_name, name)) return true;
-    } else if (ilike(row.recipient_name, name) || ilike(row.committee_name, name) || ilike(row.candidate_name, name)) {
+    } else if (
+      ilike(row.recipient_name, name) ||
+      ilike(row.committee_name, name) ||
+      ilike(row.candidate_name, name) ||
+      ilike(row.filer_name, name) ||
+      ilike(row.contributor_entity_name, name)
+    ) {
       return true;
     }
     if (entity.committee_id && row.committee_id === entity.committee_id) return true;
     if (entity.candidate_id && row.candidate_id === entity.candidate_id) return true;
-    if (name.toUpperCase().startsWith("C")) {
+    if (/^C\d{8}$/i.test(name)) {
       if (row.committee_id === name) return true;
-    } else if (/^[A-Za-z]\d+$/.test(name)) {
+    } else if (/^[HSP]\d[A-Z0-9]{7}$/i.test(name)) {
       if (row.candidate_id === name) return true;
     }
   }

@@ -426,6 +426,18 @@ prefixRoutes("GET", "/watchlists/", [
 
 prefixRoutes("POST", "/watchlists/", [
   [
+    /^(\d+)\/entities$/,
+    async (ctx, request, _url, [id]) => {
+      const payload = await body(request);
+      const updated = await ctx.runMutation(internal.db.addWatchlistEntities, {
+        watchlistId: Number(id),
+        entities: Array.isArray(payload.entities) ? payload.entities : [],
+      });
+      if (!updated) throw new HttpError(404, "Tracker was not found.");
+      return updated;
+    },
+  ],
+  [
     /^(\d+)\/run$/,
     async (ctx, _req, url, [id]) => {
       const outcome = await ctx.runMutation(internal.jobs.startWatchlistRun, {
