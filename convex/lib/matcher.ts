@@ -49,12 +49,44 @@ function fuzzyMatch(value: string, entities: WatchlistEntityPayload[], threshold
   };
 }
 
+/** "NABORS INDUSTRIES" contains the tracked name "Nabors" as whole words: a medium-confidence match. */
+function containsMatch(value: string, entities: WatchlistEntityPayload[]) {
+  const normalized = ` ${normalizeName(value)} `;
+  for (const entity of entities) {
+    const name = normalizeName(entity.entity_name || "");
+    if (name.length >= 4 && !/^[A-Z]\d+$/.test(name) && normalized.includes(` ${name} `)) {
+      return { matched_entity_name: entity.entity_name, matched_entity_type: entity.entity_type || "employer", match_confidence: 90, match_reason: "contains" };
+    }
+  }
+  return null;
+}
+
 export function matchTransactionToWatchlist(transaction: Record<string, any>, watchlist: WatchlistPayload): Match {
   const entities = watchlist.entities || [];
+  // Committee and candidate IDs are exact identifiers: check them before any name matching.
+  for (const entity of entities) {
+    for (const [idKey, field] of [
+      ["committee_id", "committee_id"],
+      ["candidate_id", "candidate_id"],
+    ] as const) {
+      const id = entity[idKey];
+      if (id && transaction[field] && String(transaction[field]).toUpperCase() === String(id).toUpperCase()) {
+        return {
+          matched_entity_name: entity.entity_name,
+          matched_entity_type: entity.entity_type || "committee",
+          match_confidence: 100,
+          match_reason: "exact_id",
+          matched_on_field: field,
+          comparison_value: transaction[field],
+          confidence_label: confidenceLabel(100),
+        };
+      }
+    }
+  }
   for (const key of ["contributor_employer", "recipient_name", "candidate_name"]) {
     const value = transaction[key];
     if (!value) continue;
-    const match = exactMatch(value, entities) || fuzzyMatch(value, entities);
+    const match = exactMatch(value, entities) || fuzzyMatch(value, entities) || containsMatch(value, entities);
     if (match) {
       return { ...match, matched_on_field: key, comparison_value: value, confidence_label: confidenceLabel(match.match_confidence) };
     }
@@ -75,8 +107,14 @@ export function buildMatchExplanation(match: Match, watchlistName?: string | nul
   const fieldName = (match.matched_on_field || "transaction field").replaceAll("_", " ");
   const label = confidenceLabel(Number(match.match_confidence || 0));
   const fragment = watchlistName ? ` in ${watchlistName}` : "";
+  if (match.match_reason === "exact_id") {
+    return `${label} confidence exact match on ${fieldName}${fragment}: the record's ${fieldName} is ${match.comparison_value}.`;
+  }
   if (match.match_reason === "exact") {
     return `${label} confidence exact match on ${fieldName}${fragment}: "${match.comparison_value}" exactly matches "${match.matched_entity_name}" after normalization.`;
+  }
+  if (match.match_reason === "contains") {
+    return `${label} confidence match on ${fieldName}${fragment}: "${match.comparison_value}" contains "${match.matched_entity_name}" as whole words.`;
   }
   return `${label} confidence fuzzy match on ${fieldName}${fragment}: "${match.comparison_value}" is ${Math.round(match.match_confidence)}% similar to "${match.matched_entity_name}" after normalizing punctuation, casing, and spacing.`;
 }

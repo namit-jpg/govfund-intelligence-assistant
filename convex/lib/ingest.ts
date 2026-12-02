@@ -24,7 +24,7 @@ export async function insertRecords(ctx: Ctx, sourceSystem: string, records: Rec
   for (let i = 0; i < prepared.length; i += BATCH_SIZE) {
     const batch = prepared.slice(i, i + BATCH_SIZE);
     try {
-      const r = await ctx.runMutation(internal.db.insertBatch, { sourceSystem, sourceUrl, records: batch });
+      const r = await withRetry(() => ctx.runMutation(internal.db.insertBatch, { sourceSystem, sourceUrl, records: batch }));
       result.inserted_count += r.inserted_count;
       result.duplicate_count += r.duplicate_count;
       result.transaction_ids.push(...r.transaction_ids);
@@ -33,6 +33,18 @@ export async function insertRecords(ctx: Ctx, sourceSystem: string, records: Rec
     }
   }
   return result;
+}
+
+/** Concurrent ingestions can contend on the id counters; retry a batch a few times before giving up. */
+async function withRetry<T>(fn: () => Promise<T>, attempts = 4): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (i >= attempts || !/changed while this mutation was being run/i.test(String((error as Error).message))) throw error;
+      await new Promise((r) => setTimeout(r, 500 * i + Math.random() * 500));
+    }
+  }
 }
 
 const SPECIFIC_FIELDS = ["contributor_name", "contributor_employer", "contributor_state", "contributor_city", "committee_id", "candidate_id"];

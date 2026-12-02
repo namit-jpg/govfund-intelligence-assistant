@@ -28,7 +28,7 @@ class HttpError extends Error {
 }
 
 const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 
 type Handler = (ctx: ActionCtx, request: Request, url: URL, params: string[]) => Promise<Response | unknown>;
 
@@ -88,7 +88,8 @@ async function body(request: Request): Promise<Record<string, any>> {
 function fileResponse(blob: Blob | string, filename: string, type: string) {
   return new Response(blob, {
     status: 200,
-    headers: { "Content-Type": type, "Content-Disposition": `attachment; filename=${filename}` },
+    // Exports are generated per request. URLs ending in .xlsx would otherwise be cached at the CDN edge.
+    headers: { "Content-Type": type, "Content-Disposition": `attachment; filename=${filename}`, "Cache-Control": "no-store" },
   });
 }
 
@@ -427,7 +428,7 @@ prefixRoutes("POST", "/watchlists/", [
   [
     /^(\d+)\/run$/,
     async (ctx, _req, url, [id]) => {
-      const outcome = await ctx.runAction(internal.jobs.runWatchlistNow, {
+      const outcome = await ctx.runMutation(internal.jobs.startWatchlistRun, {
         watchlistId: Number(id),
         runType: "manual",
         live: qBool(url, "live", true),
@@ -512,7 +513,13 @@ route("GET", "/analytics/kpis", async (ctx, _req, url) => {
   const { rows, meta } = await rowsAndMeta(ctx, pick(url, ["source_system", "min_amount"], ["min_amount"]));
   return A.kpisFromRows(rows, meta);
 });
-route("GET", "/analytics/overview", async (ctx) => {
+route("GET", "/analytics/overview", async (ctx, _req, url) => {
+  const watchlistId = qs(url, "watchlist_id");
+  if (watchlistId) {
+    const watchlist = await requireWatchlist(ctx, watchlistId);
+    const [rows, meta] = await Promise.all([linkedWatchlistTransactions(ctx, watchlist), loadMeta(ctx)]);
+    return { ...A.buildOverview(rows, meta), watchlist: { id: watchlist.id, name: watchlist.name } };
+  }
   const { rows, meta } = await rowsAndMeta(ctx);
   return A.buildOverview(rows, meta);
 });

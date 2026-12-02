@@ -20,3 +20,4 @@ build/
 govfund_export.xlsx
 govfund_deploy.zip
 logs/
+exports/

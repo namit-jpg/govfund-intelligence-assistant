@@ -1,7 +1,7 @@
 // Long-running jobs. HTTP actions and the cron schedule call these.
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalAction } from "./_generated/server";
+import { internalAction, internalMutation } from "./_generated/server";
 import { generateBrief } from "./lib/ai";
 import { IngestError, runFecIngestion } from "./lib/ingest";
 import { runWatchlist } from "./lib/tracker";
@@ -69,5 +69,42 @@ export const aiAsk = internalAction({
   args: { question: v.string(), filters: v.any(), insightType: v.string() },
   handler: async (ctx, { question, filters, insightType }): Promise<Record<string, any>> => {
     return await generateBrief(ctx, question, filters || {}, insightType);
+  },
+});
+
+/**
+ * Starts a tracker run in the background so large trackers are not cut off by HTTP or CLI timeouts.
+ * Returns the new run (status "running"); the portal polls the tracker until it finishes.
+ */
+export const startWatchlistRun = internalMutation({
+  args: { watchlistId: v.number(), runType: v.string(), live: v.boolean() },
+  handler: async (ctx, { watchlistId, runType, live }): Promise<{ ok: true; result: Record<string, any> } | { ok: false; status: number; detail: string }> => {
+    const exists = await ctx.db
+      .query("watchlists")
+      .withIndex("by_num", (q) => q.eq("id", watchlistId))
+      .unique();
+    if (!exists) return { ok: false, status: 404, detail: "Tracker was not found." };
+    const running = await ctx.db
+      .query("watchlist_runs")
+      .withIndex("by_watchlist", (q) => q.eq("watchlist_id", watchlistId))
+      .order("desc")
+      .first();
+    if (running && running.status === "running" && Date.now() - Date.parse(running.started_at) < 15 * 60_000) {
+      return { ok: true, result: { ...running, _id: undefined, _creationTime: undefined } };
+    }
+    const runId: number = await ctx.runMutation(internal.db.createWatchlistRun, { watchlistId, runType });
+    await ctx.scheduler.runAfter(0, internal.jobs.executeWatchlistRun, { watchlistId, runId, runType, live });
+    return { ok: true, result: { id: runId, watchlist_id: watchlistId, status: "running", run_type: runType } };
+  },
+});
+
+export const executeWatchlistRun = internalAction({
+  args: { watchlistId: v.number(), runId: v.number(), runType: v.string(), live: v.boolean() },
+  handler: async (ctx, { watchlistId, runId, runType, live }) => {
+    try {
+      await runWatchlist(ctx, watchlistId, runType, live, runId);
+    } catch (error) {
+      console.error(`Tracker ${watchlistId} run ${runId} failed: ${sanitizeFecError(error)}`);
+    }
   },
 });

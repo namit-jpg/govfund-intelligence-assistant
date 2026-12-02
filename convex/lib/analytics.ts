@@ -187,6 +187,9 @@ export function buildOverview(rows: Row[], meta: Meta) {
     party_distribution: topBy(rows, "party", 20),
     topic_distribution: topicDistribution(rows),
     geo_distribution: geoDistribution(rows),
+    size_distribution: sizeDistribution(rows),
+    employer_groups: employerGroups(rows, 12),
+    top_contributors: topBy(rows, "contributor_name", 10),
     recent_high_value: [...rows]
       .sort((a, b) => amt(b) - amt(a) || String(b.transaction_date || "").localeCompare(String(a.transaction_date || "")))
       .slice(0, 25)
@@ -342,4 +345,49 @@ export function networkData(rows: Row[], maxNodes = 40) {
     }
   }
   return { nodes: labels, links: filteredLinks };
+}
+
+const SIZE_BUCKETS: Array<[string, number, number]> = [
+  ["Under $200", -Infinity, 200],
+  ["$200–499", 200, 500],
+  ["$500–999", 500, 1000],
+  ["$1K–2.9K", 1000, 3000],
+  ["$3K–9.9K", 3000, 10000],
+  ["$10K+", 10000, Infinity],
+];
+
+/** How many records and dollars fall in each contribution-size band. */
+export function sizeDistribution(rows: Row[]) {
+  return SIZE_BUCKETS.map(([bucket, lo, hi]) => {
+    const inBucket = rows.filter((r) => r.amount != null && r.amount >= lo && r.amount < hi);
+    return { bucket, transaction_count: inBucket.length, total_amount: round2(inBucket.reduce((s, r) => s + amt(r), 0)) };
+  });
+}
+
+const NON_EMPLOYERS = new Set(["NA", "N A", "NONE", "RETIRED", "SELF EMPLOYED", "SELFEMPLOYED", "SELF", "NOT EMPLOYED", "UNEMPLOYED", "INFORMATION REQUESTED", "HOMEMAKER", "STUDENT"]);
+
+/** Employer signals merged across spelling variants ("RABA KISTNER, INC." and "Raba Kistner Inc" are one group). */
+export function employerGroups(rows: Row[], limit = 12) {
+  const groups = new Map<string, { total: number; count: number; variants: Map<string, number>; contributors: Set<string> }>();
+  for (const row of rows) {
+    const raw = row.contributor_employer || row.contributor_entity_name;
+    const key = normalizeName(raw || "");
+    if (!key || NON_EMPLOYERS.has(key)) continue;
+    const g = groups.get(key) || { total: 0, count: 0, variants: new Map(), contributors: new Set() };
+    g.total += amt(row);
+    g.count += 1;
+    g.variants.set(raw, (g.variants.get(raw) || 0) + 1);
+    if (row.contributor_name) g.contributors.add(row.contributor_name);
+    groups.set(key, g);
+  }
+  return [...groups.values()]
+    .map((g) => ({
+      employer: [...g.variants.entries()].sort((a, b) => b[1] - a[1])[0][0],
+      variants: g.variants.size,
+      total_amount: round2(g.total),
+      transaction_count: g.count,
+      unique_contributors: g.contributors.size,
+    }))
+    .sort((a, b) => b.total_amount - a.total_amount)
+    .slice(0, limit);
 }

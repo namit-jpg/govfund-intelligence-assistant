@@ -4,7 +4,7 @@ const page = document.querySelector("#page");
 const toastEl = document.querySelector("#toast");
 const tooltipEl = document.querySelector("#tooltip");
 const PAGES = ["overview", "ai", "tracker", "search", "fec", "data"];
-const state = { page: "overview", runs: [], selectedRunId: null, runDetail: null, config: null };
+const state = { page: "overview", scope: "", runs: [], selectedRunId: null, runDetail: null, config: null };
 
 // ---------------------------------------------------------------- formatting
 
@@ -112,7 +112,7 @@ async function downloadFile(path, filename, button) {
     button.innerHTML = `<span class="spinner"></span> Preparing…`;
   }
   try {
-    const blob = await api(path);
+    const blob = await api(`${path}${path.includes("?") ? "&" : "?"}t=${Date.now()}`);
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -214,40 +214,69 @@ function barChart(rows, format = moneyShort, { emptyTitle = "Nothing to chart ye
     .join("")}</div>`;
 }
 
-/** Monthly columns (SVG) with hover tooltips; points: { label, value, count } */
-function columnChart(points) {
+// ---------------------------------------------------------------- charts
+// Charts are mounted as placeholders and drawn at the container's real width,
+// so SVG text never stretches. They redraw on resize.
+
+const chartQueue = new Map();
+let chartSeq = 0;
+
+function mountChart(draw, height = 240) {
+  const id = `chart${++chartSeq}`;
+  chartQueue.set(id, { draw, height });
+  return `<div class="chart" id="${id}" style="height:${height}px"></div>`;
+}
+
+function drawCharts() {
+  for (const [id, { draw, height }] of chartQueue) {
+    const el = document.getElementById(id);
+    if (!el) {
+      chartQueue.delete(id);
+      continue;
+    }
+    el.innerHTML = draw(Math.max(240, el.clientWidth), height);
+  }
+}
+
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(drawCharts, 120);
+});
+
+const svgText = (x, y, text, anchor = "start", cls = "axis-label") =>
+  `<text class="${cls}" x="${x}" y="${y}" text-anchor="${anchor}">${esc(text)}</text>`;
+
+/** Time series: area + 2px line, crosshair snaps to the nearest month. points: { label: "YYYY-MM", value, count } */
+function areaChart(points, height = 260) {
   if (!points.length) return empty("No dated records yet");
-  const W = 1000;
-  const H = 220;
-  const padL = 56;
-  const padB = 26;
-  const padT = 8;
-  const max = Math.max(...points.map((p) => p.value), 1);
-  const nice = niceMax(max);
-  const plotW = W - padL;
-  const plotH = H - padB - padT;
-  const slot = plotW / points.length;
-  const barW = Math.max(2, Math.min(36, slot - 2));
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * nice);
-  const labelEvery = Math.ceil(points.length / 12);
-  const grid = ticks
-    .map((t) => {
-      const y = padT + plotH - (t / nice) * plotH;
-      return `<line class="gridline" x1="${padL}" x2="${W}" y1="${y}" y2="${y}"/><text class="axis-label" x="${padL - 8}" y="${y + 4}" text-anchor="end">${esc(moneyShort(t))}</text>`;
-    })
-    .join("");
-  const cols = points
-    .map((p, i) => {
-      const x = padL + i * slot + (slot - barW) / 2;
-      const h = Math.max(p.value > 0 ? 2 : 0, (p.value / nice) * plotH);
-      const y = padT + plotH - h;
-      const r = Math.min(4, barW / 2, h);
-      const path = `M${x},${padT + plotH} V${y + r} Q${x},${y} ${x + r},${y} H${x + barW - r} Q${x + barW},${y} ${x + barW},${y + r} V${padT + plotH} Z`;
-      const label = i % labelEvery === 0 ? `<text class="axis-label" x="${x + barW / 2}" y="${H - 6}" text-anchor="middle">${esc(fmtMonth(p.label))}</text>` : "";
-      return `<g class="colg"><path class="col" d="${path}"/><rect class="hit" x="${padL + i * slot}" y="${padT}" width="${slot}" height="${plotH}" ${tip(fmtMonth(p.label), `${money(p.value)} · ${num(p.count)} records`)}/>${label}</g>`;
-    })
-    .join("");
-  return `<div class="colchart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Contribution amount by month">${grid}${cols}</svg></div>`;
+  const filled = fillMonths(points);
+  return mountChart((W, H) => {
+    const padL = 52, padR = 12, padT = 12, padB = 28;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const nice = niceMax(Math.max(...filled.map((p) => p.value), 1));
+    const x = (i) => padL + (filled.length === 1 ? plotW / 2 : (i / (filled.length - 1)) * plotW);
+    const y = (v) => padT + plotH - (v / nice) * plotH;
+    const line = filled.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join("");
+    const area = `${line}L${x(filled.length - 1).toFixed(1)},${padT + plotH}L${x(0).toFixed(1)},${padT + plotH}Z`;
+    const grid = [0, 0.5, 1]
+      .map((f) => `<line class="gridline" x1="${padL}" x2="${W - padR}" y1="${y(f * nice)}" y2="${y(f * nice)}"/>${svgText(padL - 8, y(f * nice) + 4, moneyShort(f * nice), "end")}`)
+      .join("");
+    const every = Math.max(1, Math.ceil(filled.length / Math.max(2, Math.floor(plotW / 80))));
+    const labels = filled.map((p, i) => (i % every === 0 ? svgText(x(i), H - 8, fmtMonth(p.label), "middle") : "")).join("");
+    const slot = plotW / Math.max(1, filled.length - 1);
+    const hits = filled
+      .map(
+        (p, i) =>
+          `<rect class="hit" data-x="${x(i)}" data-y="${y(p.value)}" x="${x(i) - slot / 2}" y="${padT}" width="${slot}" height="${plotH}" ${tip(fmtMonth(p.label), `${money(p.value)} · ${num(p.count)} records`)}/>`,
+      )
+      .join("");
+    return `<svg class="viz area" width="${W}" height="${H}" role="img" aria-label="Contribution amount by month">
+      <defs><linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--series-1)" stop-opacity="0.22"/><stop offset="1" stop-color="var(--series-1)" stop-opacity="0.02"/></linearGradient></defs>
+      ${grid}<path d="${area}" fill="url(#areaFill)"/><path d="${line}" class="series-line"/>
+      <line class="crosshair" x1="0" x2="0" y1="${padT}" y2="${padT + plotH}" visibility="hidden"/><circle class="crossdot" r="4.5" visibility="hidden"/>
+      ${labels}${hits}</svg>`;
+  }, height);
 }
 
 function niceMax(value) {
@@ -257,15 +286,136 @@ function niceMax(value) {
   return step * exp;
 }
 
-// tooltip layer for bars and columns
+function fillMonths(points) {
+  const sorted = [...points].sort((a, b) => (a.label < b.label ? -1 : 1));
+  const byMonth = new Map(sorted.map((p) => [p.label, p]));
+  const [y0, m0] = sorted[0].label.split("-").map(Number);
+  const [y1, m1] = sorted[sorted.length - 1].label.split("-").map(Number);
+  const out = [];
+  for (let y = y0, m = m0; y < y1 || (y === y1 && m <= m1); m === 12 ? ((m = 1), y++) : m++) {
+    const key = `${y}-${String(m).padStart(2, "0")}`;
+    out.push(byMonth.get(key) || { label: key, value: 0, count: 0 });
+  }
+  return out;
+}
+
+/** Categorical columns (histogram); rows: { name, value, detail } */
+function columnChart(rows, format = num, height = 240) {
+  if (!rows.length || !rows.some((r) => r.value)) return empty("Nothing to chart yet");
+  return mountChart((W, H) => {
+    const padL = 8, padR = 8, padT = 22, padB = 28;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const max = Math.max(...rows.map((r) => r.value), 1);
+    const slot = plotW / rows.length;
+    const barW = Math.min(64, slot - 10);
+    const cols = rows
+      .map((r, i) => {
+        const h = r.value ? Math.max(3, (r.value / max) * plotH) : 0;
+        const x = padL + i * slot + (slot - barW) / 2;
+        const yTop = padT + plotH - h;
+        const rr = Math.min(4, h);
+        const path = h ? `M${x},${padT + plotH}V${yTop + rr}Q${x},${yTop} ${x + rr},${yTop}H${x + barW - rr}Q${x + barW},${yTop} ${x + barW},${yTop + rr}V${padT + plotH}Z` : "";
+        return `<g class="mark" ${tip(r.name, r.detail || format(r.value))}><rect class="hit" x="${padL + i * slot}" y="${padT - 18}" width="${slot}" height="${plotH + 18}"/><path class="col" d="${path}"/>
+          ${svgText(x + barW / 2, yTop - 6, format(r.value), "middle", "value-label")}${svgText(x + barW / 2, H - 8, r.name, "middle")}</g>`;
+      })
+      .join("");
+    return `<svg class="viz" width="${W}" height="${H}" role="img" aria-label="Distribution"><line class="baseline" x1="${padL}" x2="${W - padR}" y1="${padT + plotH}" y2="${padT + plotH}"/>${cols}</svg>`;
+  }, height);
+}
+
+/** One whole split into a few parts: a segmented bar with a legend that carries the values. parts: { name, value, color } */
+function segmentedBar(parts, format = moneyShort) {
+  const total = parts.reduce((s, p) => s + p.value, 0);
+  if (!total) return empty("No data for this split");
+  const segs = parts
+    .filter((p) => p.value > 0)
+    .map(
+      (p) =>
+        `<div class="seg" style="flex:${p.value};background:${p.color}" ${tip(p.name, `${format(p.value)} · ${Math.round((p.value / total) * 100)}%`)}></div>`,
+    )
+    .join("");
+  const legend = parts
+    .map(
+      (p) => `<div class="legend-row"><span class="key" style="background:${p.color}"></span><span class="lname">${esc(p.name)}</span><span class="lval">${esc(format(p.value))}</span><span class="lpct">${Math.round((p.value / total) * 100)}%</span></div>`,
+    )
+    .join("");
+  return `<div class="segbar">${segs}</div><div class="legend">${legend}</div>`;
+}
+
+/** Ranked meter list: name, share bar against the largest, figure and a secondary fact. rows: { name, value, detail, aside } */
+function meterList(rows, format = moneyShort) {
+  if (!rows.length) return empty("Nothing to show yet");
+  const max = Math.max(...rows.map((r) => r.value), 1);
+  return `<div class="meters">${rows
+    .map(
+      (r, i) => `<div class="meter" ${tip(r.name, r.detail || format(r.value))}>
+        <span class="rank">${i + 1}</span>
+        <div class="mbody"><div class="mtop"><span class="mname">${esc(r.name)}</span><span class="mval">${esc(format(r.value))}</span></div>
+        <div class="mtrack"><div class="mfill" style="width:${Math.max(1.5, (r.value / max) * 100)}%"></div></div>
+        ${r.aside ? `<div class="maside">${esc(r.aside)}</div>` : ""}</div>
+      </div>`,
+    )
+    .join("")}</div>`;
+}
+
+/** Lollipop dot plot for ranked people/entities. rows: { name, value, detail } */
+function dotPlot(rows, format = moneyShort) {
+  if (!rows.length) return empty("Nothing to show yet");
+  const max = Math.max(...rows.map((r) => r.value), 1);
+  return `<div class="dots">${rows
+    .map(
+      (r) => `<div class="dot-row" ${tip(r.name, r.detail || format(r.value))}><span class="dname">${esc(r.name)}</span>
+        <span class="dtrack"><span class="dstem" style="width:${(r.value / max) * 100}%"></span><span class="ddot" style="left:${(r.value / max) * 100}%"></span></span>
+        <span class="dval">${esc(format(r.value))}</span></div>`,
+    )
+    .join("")}</div>`;
+}
+
+const PARTY_COLORS = [
+  [/democrat/i, "#257de0", "Democratic"],
+  [/republican/i, "#ec4647", "Republican"],
+];
+
+function partyParts(partyRows, total) {
+  const buckets = { Democratic: 0, Republican: 0, "No party listed": 0 };
+  for (const r of partyRows) {
+    const hit = PARTY_COLORS.find(([re]) => re.test(r.party || ""));
+    buckets[hit ? hit[2] : "No party listed"] += Number(r.total_amount || 0);
+  }
+  // Rows with no party at all (PACs, conduits) are the remainder of the total.
+  buckets["No party listed"] += Math.max(0, Number(total || 0) - partyRows.reduce((sum, r) => sum + Number(r.total_amount || 0), 0));
+  return [
+    { name: "Democratic", value: buckets.Democratic, color: "#257de0" },
+    { name: "Republican", value: buckets.Republican, color: "#ec4647" },
+    { name: "No party listed", value: buckets["No party listed"], color: "#00b894" },
+  ];
+}
+
+// tooltip layer for every chart
 document.addEventListener("mousemove", (event) => {
   const target = event.target.closest?.("[data-tip]");
+  document.querySelectorAll("svg.area").forEach((svg) => {
+    if (!target || !svg.contains(target)) {
+      svg.querySelector(".crosshair")?.setAttribute("visibility", "hidden");
+      svg.querySelector(".crossdot")?.setAttribute("visibility", "hidden");
+    }
+  });
   if (!target) {
     tooltipEl.hidden = true;
-    document.querySelectorAll(".col.on").forEach((el) => el.classList.remove("on"));
     return;
   }
-  tooltipEl.innerHTML = `<b>${esc(target.dataset.tipTitle)}</b>${esc(target.dataset.tip)}`;
+  if (target.dataset.x) {
+    const svg = target.ownerSVGElement;
+    const ch = svg.querySelector(".crosshair");
+    const dot = svg.querySelector(".crossdot");
+    ch.setAttribute("x1", target.dataset.x);
+    ch.setAttribute("x2", target.dataset.x);
+    ch.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", target.dataset.x);
+    dot.setAttribute("cy", target.dataset.y);
+    dot.setAttribute("visibility", "visible");
+  }
+  tooltipEl.innerHTML = `<strong>${esc(target.dataset.tip)}</strong><span>${esc(target.dataset.tipTitle)}</span>`;
   tooltipEl.hidden = false;
   const pad = 14;
   const rect = tooltipEl.getBoundingClientRect();
@@ -275,9 +425,6 @@ document.addEventListener("mousemove", (event) => {
   if (y + rect.height > window.innerHeight - 8) y = event.clientY - rect.height - pad;
   tooltipEl.style.left = `${x}px`;
   tooltipEl.style.top = `${y}px`;
-  const col = target.parentElement?.querySelector(".col");
-  document.querySelectorAll(".col.on").forEach((el) => el !== col && el.classList.remove("on"));
-  col?.classList.add("on");
 });
 
 function groupRows(rows, key, limit = 10) {
@@ -425,14 +572,22 @@ function prettyModel(id) {
 // ---------------------------------------------------------------- overview
 
 async function renderOverview() {
-  const data = await api("/analytics/overview");
+  const [watchlists, data] = await Promise.all([
+    api("/watchlists"),
+    api(state.scope ? `/analytics/overview?watchlist_id=${state.scope}` : "/analytics/overview"),
+  ]);
   const k = data.kpis || {};
-  const actions = `<button class="btn" data-export="/exports/excel" data-filename="capitol_file_full_export.xlsx">${ICON.sheet} Export workbook</button>
+  const exportPath = state.scope ? `/exports/watchlists/${state.scope}.xlsx` : "/exports/excel";
+  const exportName = state.scope ? `${slug(data.watchlist?.name || "tracker")}.xlsx` : "capitol_file_full_export.xlsx";
+  const actions = `<button class="btn" data-export="${exportPath}" data-filename="${exportName}">${ICON.sheet} Export workbook</button>
     <button class="btn primary" data-goto="fec">${ICON.refresh} Pull FEC data</button>`;
+  const scopes = [`<button class="${state.scope ? "" : "on"}" data-scope="">All records</button>`]
+    .concat(watchlists.map((w) => `<button class="${String(state.scope) === String(w.id) ? "on" : ""}" data-scope="${w.id}">${esc(w.name)}</button>`))
+    .join("");
+  const scopeBar = watchlists.length ? `<div class="scopebar"><div class="segmented">${scopes}</div></div>` : "";
   if (!k.total_records) {
-    page.innerHTML =
-      pageHead("Dashboard", "Overview", "A point-in-time view of every record stored in the portal.", actions) +
-      card("", empty("No records yet", "Run an FEC data pull or a tracker to load public contribution records."));
+    page.innerHTML = pageHead("", "Overview", "", actions) + scopeBar + card("", empty("No records yet", "Run an FEC data pull or a tracker to load public contribution records."));
+    bindScopes();
     return;
   }
   const monthly = new Map();
@@ -442,58 +597,74 @@ async function renderOverview() {
     cur.count += Number(r.transaction_count || 0);
     monthly.set(r.month, cur);
   });
-  const months = [...monthly.values()].sort((a, b) => (a.label < b.label ? -1 : 1));
-  const firstMonth = months[0]?.label;
-  const lastMonth = months[months.length - 1]?.label;
-  const employers = (data.top_employers || []).slice(0, 10).map((r) => ({
-    name: titleCase(r.employer_company_signal),
+  const months = [...monthly.values()];
+  const employers = (data.employer_groups || []).slice(0, 10).map((r) => ({
+    name: titleCase(r.employer),
     value: r.total_amount,
     detail: `${money(r.total_amount)} · ${num(r.transaction_count)} records`,
+    aside: `${num(r.unique_contributors)} contributor${r.unique_contributors === 1 ? "" : "s"} · ${num(r.transaction_count)} records${r.variants > 1 ? ` · ${r.variants} spellings merged` : ""}`,
   }));
   const recipients = (data.top_recipients || []).slice(0, 10).map((r) => ({
     name: titleCase(r.recipient_name),
     value: r.total_amount,
     detail: `${money(r.total_amount)} · ${num(r.transaction_count)} records`,
   }));
-  const topics = (data.topic_distribution || []).slice(0, 10).map((r) => ({
-    name: r.topic_tag,
+  const sizes = (data.size_distribution || []).map((r) => ({
+    name: r.bucket,
     value: r.transaction_count,
     detail: `${num(r.transaction_count)} records · ${money(r.total_amount)}`,
   }));
-  const parties = (data.party_distribution || []).slice(0, 8).map((r) => ({
-    name: titleCase(r.party),
+  const contributors = (data.top_contributors || []).slice(0, 10).map((r) => ({
+    name: titleCase(r.contributor_name),
     value: r.total_amount,
     detail: `${money(r.total_amount)} · ${num(r.transaction_count)} records`,
   }));
-  const states = (data.geo_distribution?.states || []).slice(0, 10).map((r) => ({ name: r.state, value: r.transaction_count, detail: `${num(r.transaction_count)} records` }));
+  const topics = (data.topic_distribution || [])
+    .filter((r) => !["Unknown", "General Political"].includes(r.topic_tag))
+    .slice(0, 8)
+    .map((r) => ({ name: r.topic_tag, value: r.transaction_count, detail: `${num(r.transaction_count)} records · ${money(r.total_amount)}`, aside: money(r.total_amount) }));
 
   page.innerHTML = `
-    ${pageHead("Dashboard", "Overview", "Every record stored in the portal, across all FEC pulls, tracker runs and Texas imports. Totals are point-in-time aggregates, not live FEC totals.", actions)}
+    ${pageHead("", data.watchlist ? data.watchlist.name : "Overview", "", actions)}
+    ${scopeBar}
     <section class="kpis">
-      <div class="kpi hero"><div class="label">Total contributions on file</div><div class="value">${esc(moneyShort(k.total_contribution_amount))}</div></div>
+      <div class="kpi hero"><div class="label">Total contributions</div><div class="value">${esc(moneyShort(k.total_contribution_amount))}</div></div>
+      <div class="kpi"><div class="label">Records</div><div class="value">${esc(num(k.total_records))}</div></div>
       <div class="kpi"><div class="label">Recipients</div><div class="value">${esc(num(k.unique_recipients))}</div></div>
-      <div class="kpi"><div class="label">Employer signals</div><div class="value">${esc(num(k.unique_employer_company_signals))}</div></div>
       <div class="kpi"><div class="label">Contributors</div><div class="value">${esc(num(k.unique_contributors))}</div></div>
     </section>
-    <div class="stat-strip">
-      <span>FEC records <b>${esc(num(k.fec_records))}</b></span>
-      <span>Texas records <b>${esc(num(k.tec_records))}</b></span>
-      <span>Data quality flags <b>${esc(num(k.data_quality_warning_count))}</b></span>
-      <span>Last successful ingestion <b>${esc(fmtDateTime(k.last_successful_ingestion) || "never")}</b></span>
-    </div>
-    ${card("Contributions by month", columnChart(months), "Hover a month for its total")}
+    ${card("Contributions over time", areaChart(months))}
     <div class="grid two">
-      ${card("Top employer signals", barChart(employers), "By total amount")}
-      ${card("Top recipients", barChart(recipients), "By total amount")}
+      ${card("Employer signals", meterList(employers))}
+      ${card("Top recipients", barChart(recipients))}
     </div>
     <div class="grid two">
-      ${card("Industry topics", barChart(topics, (v) => `${num(v)} rec`), "Keyword tags on recipient and memo fields")}
-      ${card("Party", barChart(parties, moneyShort, { emptyTitle: "No party data on these records" }), "By total amount")}
+      ${card("Party split", segmentedBar(partyParts(data.party_distribution || [], k.total_contribution_amount)))}
+      ${card("Contribution size", columnChart(sizes, num, 220))}
     </div>
-    ${states.length ? card("Contributor states", barChart(states, (v) => `${num(v)} rec`), "By record count") : ""}
-    ${card("Largest records", table(data.recent_high_value || [], txnColumns), "Top 25 by amount")}
+    <div class="grid two">
+      ${card("Top contributors", dotPlot(contributors))}
+      ${card("Industry topics", topics.length ? meterList(topics, (v) => `${num(v)} records`) : empty("No industry keywords found"))}
+    </div>
+    ${card("Largest records", table(data.recent_high_value || [], txnColumns))}
   `;
+  bindScopes();
 }
+
+function bindScopes() {
+  document.querySelectorAll("[data-scope]").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.scope = b.dataset.scope;
+      render();
+    }),
+  );
+}
+
+const slug = (text) =>
+  String(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
 
 // ---------------------------------------------------------------- AI briefing
 
@@ -721,6 +892,23 @@ async function renderTracker() {
     <div id="trackerEvidence"></div>
   `;
 
+  if (watchlists.some((w) => w.latest_run?.status === "running")) {
+    const runningIds = new Set(watchlists.filter((w) => w.latest_run?.status === "running").map((w) => w.id));
+    const poll = async () => {
+      if (state.page !== "tracker") return;
+      const latest = await api("/watchlists").catch(() => null);
+      const done = (latest || []).filter((w) => runningIds.has(w.id) && w.latest_run?.status !== "running");
+      if (done.length) {
+        done.forEach((w) => showToast(`${w.name}: ${w.latest_run.status}, ${num(w.latest_run.matched_count)} matched records.`));
+        renderTracker();
+      } else {
+        renderTracker.poll = setTimeout(poll, 5000);
+      }
+    };
+    clearTimeout(renderTracker.poll);
+    renderTracker.poll = setTimeout(poll, 5000);
+  }
+
   document.querySelector("#trackerForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.target).entries());
@@ -769,8 +957,8 @@ async function renderTracker() {
       button.disabled = true;
       button.innerHTML = `<span class="spinner"></span> Running…`;
       try {
-        const r = await api(`/watchlists/${button.dataset.runWatchlist}/run?live=true`, { method: "POST" });
-        showToast(`Run ${r.status}: ${num(r.matched_count)} matched, ${num(r.raw_records_fetched)} fetched from OpenFEC.`);
+        await api(`/watchlists/${button.dataset.runWatchlist}/run?live=true`, { method: "POST" });
+        showToast("Run started. Fresh OpenFEC records are being pulled and matched.");
         await renderTracker();
       } catch (error) {
         showToast(error.message, true);
@@ -790,10 +978,11 @@ async function renderTracker() {
         const recips = groupRows(rows, "recipient_name", 8).map((r) => ({ ...r, name: titleCase(r.name), detail: `${money(r.value)} · ${num(r.count)} records` }));
         box.innerHTML = card(
           `Evidence: ${data.watchlist?.name || ""}`,
-          `${rows.length ? `<div class="grid two" style="margin-bottom:18px"><div>${columnChart(monthlyFromRows(rows))}</div><div>${barChart(recips)}</div></div>` : ""}
+          `${rows.length ? `<div class="grid two" style="margin-bottom:18px"><div>${areaChart(monthlyFromRows(rows), 220)}</div><div>${barChart(recips)}</div></div>` : ""}
            ${table(rows, trackerColumns, { emptyTitle: "No matched records", emptyDetail: "Run the tracker to pull and match records." })}`,
           `${num(data.total || 0)} matched records`,
         );
+        drawCharts();
         box.scrollIntoView({ behavior: "smooth", block: "start" });
       } catch (error) {
         box.innerHTML = card("", `<div class="note bad">${esc(error.message)}</div>`);
@@ -1014,12 +1203,13 @@ function renderRunDetail() {
   const named = (list) => list.map((r) => ({ ...r, name: titleCase(r.name), detail: `${money(r.value)} · ${num(r.count)} records` }));
   document.querySelector("#fecCharts").innerHTML = rows.length
     ? [
-        card("By month", columnChart(monthlyFromRows(rows))),
+        card("Over time", areaChart(monthlyFromRows(rows), 220)),
         card("Top recipients", barChart(named(groupRows(rows, "recipient_name")))),
-        card("Top employer signals", barChart(named(groupRows(rows, "contributor_employer")))),
-        card("Top contributors", barChart(named(groupRows(rows, "contributor_name")))),
+        card("Employer signals", meterList(named(groupRows(rows, "contributor_employer")))),
+        card("Top contributors", dotPlot(named(groupRows(rows, "contributor_name")))),
       ].join("")
     : "";
+  drawCharts();
 }
 
 // ---------------------------------------------------------------- data & exports
@@ -1099,6 +1289,7 @@ async function render() {
   page.innerHTML = `<div class="skeleton" style="height:84px"></div><div class="skeleton" style="height:140px"></div><div class="skeleton" style="height:280px"></div>`;
   try {
     await RENDER[state.page]();
+    drawCharts();
   } catch (error) {
     page.innerHTML = card("", `<div class="note bad">${esc(error.message)}</div>`);
   }

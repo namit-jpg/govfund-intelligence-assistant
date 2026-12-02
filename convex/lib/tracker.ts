@@ -131,10 +131,10 @@ async function linkMatchingTransactions(ctx: Ctx, watchlist: Watchlist, runId: n
   return count;
 }
 
-export async function runWatchlist(ctx: Ctx, watchlistId: number, runType = "manual", live = true): Promise<Record<string, any>> {
+export async function runWatchlist(ctx: Ctx, watchlistId: number, runType = "manual", live = true, existingRunId?: number): Promise<Record<string, any>> {
   const watchlist = await getWatchlist(ctx, watchlistId);
   if (!watchlist) throw new Error(`Watchlist ${watchlistId} was not found.`);
-  const runId: number = await ctx.runMutation(internal.db.createWatchlistRun, { watchlistId, runType });
+  const runId: number = existingRunId ?? (await ctx.runMutation(internal.db.createWatchlistRun, { watchlistId, runType }));
   const auditIds: number[] = [];
   const fecRunIds: number[] = [];
   const errors: string[] = [];
