@@ -26,7 +26,7 @@ const BRIEF_SECTIONS = [
 ];
 
 const STOP_TERMS = new Set(
-  "who what when where why how has have had donated donation donations contributed contribution contributions to from for in by the and or fec pac committee committees legislator legislators business businesses employer company compare comparison signal signals current record records data information show tell summarize summary pattern patterns explain explains matter matters".split(
+  "who what when where why how has have had donated donation donations contributed contribution contributions to from for in by the and or fec pac committee committees legislator legislators business businesses employer company compare comparison signal signals current record records data information show tell summarize summary pattern patterns explain explains matter matters which since most received receive candidates candidate recipients recipient give gave giving given top their they employees employee does look like recur recurring between about over much many money funds fund supported support supports".split(
     " ",
   ),
 );
@@ -88,9 +88,15 @@ function questionTerms(question: string): string[] {
 
 export function inferFiltersFromQuestion(question: string) {
   const lower = (question || "").toLowerCase();
-  const filters: Record<string, any> = { source_system: "FEC" };
+  // Search every source (FEC and Texas Ethics imports). A named year narrows to its FEC two-year
+  // cycle (2023 -> 2024); Texas records carry no cycle, so "since 2023" must not drop them.
+  const filters: Record<string, any> = { source_system: "All" };
   const years = [...new Set(question.match(/\b20\d{2}\b/g) || [])].sort();
-  if (years.length) filters.cycle = years[years.length - 1];
+  const sinceYear = /\b(since|after|from)\s+20\d{2}\b/i.test(question);
+  if (years.length && !sinceYear) {
+    const y = Number(years[years.length - 1]);
+    filters.cycle = String(y % 2 ? y + 1 : y);
+  }
   const terms = questionTerms(question);
   if (terms.length) filters.question_terms = terms;
   if (["recipient", "received", "gets donation", "got donation", "donated to", "to "].some((w) => lower.includes(w))) filters.question_focus = "recipient";

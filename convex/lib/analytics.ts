@@ -370,6 +370,7 @@ const NON_EMPLOYERS = new Set(["NA", "N A", "NONE", "RETIRED", "SELF EMPLOYED", 
 export function employerGroups(rows: Row[], limit = 12) {
   const groups = new Map<string, { total: number; count: number; variants: Map<string, number>; contributors: Set<string> }>();
   for (const row of rows) {
+    if (String(row.transaction_type || "").toLowerCase() === "expenditure") continue; // a PAC's own spending is not an employer signal
     const raw = row.contributor_employer || row.contributor_entity_name;
     const key = normalizeName(raw || "");
     if (!key || NON_EMPLOYERS.has(key)) continue;

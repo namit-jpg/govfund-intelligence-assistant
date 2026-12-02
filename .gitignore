@@ -21,3 +21,8 @@ govfund_export.xlsx
 govfund_deploy.zip
 logs/
 exports/
+scripts/demo-guide/node_modules/
+scripts/demo-guide/shots/
+scripts/demo-guide/jpg/
+scripts/demo-guide/package*.json
+scripts/demo-guide/guide.html
