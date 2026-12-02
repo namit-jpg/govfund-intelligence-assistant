@@ -1,5 +1,7 @@
 # GovFund Intelligence Assistant
 
+> **Hosting:** this app now runs on Convex. See [CONVEX.md](CONVEX.md) for setup and deployment. The FastAPI/VM instructions below describe the previous setup.
+
 GovFund Intelligence Assistant is a source-backed campaign finance intelligence portal for reviewing FEC and Texas Ethics Commission records. It helps users explore employer/company signals, contributors, recipients, committees, topics, trends, dossiers, network relationships, audit logs, and exportable evidence.
 
 The app does not create fake product records, does not use demo mode, and does not make claims about bribery, corruption, pay-to-play, illegality, donor intent, or direct corporate donations.

@@ -587,7 +587,7 @@ async function renderTracker() {
         },
       }),
     });
-    document.querySelector("#trackerResult").innerHTML = `<div class="toast">Monitoring list saved as tracker #${esc(result.id)}. Run it now or let the daily VM timer refresh it.</div>`;
+    document.querySelector("#trackerResult").innerHTML = `<div class="toast">Monitoring list saved as tracker #${esc(result.id)}. Run it now or let the scheduled refresh pick it up.</div>`;
     await renderTracker();
   });
   document.querySelectorAll("[data-run-watchlist]").forEach((button) => {

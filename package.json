@@ -1,0 +1,26 @@
+{
+  "name": "govfund-intelligence-assistant",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "GovFund Intelligence Assistant hosted on Convex (backend, database, scheduled trackers and static web portal).",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "convex dev",
+    "typecheck": "tsc --noEmit -p convex",
+    "test": "node --test --experimental-strip-types tests-convex/",
+    "upload:dev": "npx @convex-dev/static-hosting upload --dist web --no-spa",
+    "deploy": "npx @convex-dev/static-hosting deploy --dist web --skip-build --no-spa"
+  },
+  "dependencies": {
+    "@convex-dev/static-hosting": "^0.2.2",
+    "convex": "^1.51.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3"
+  }
+}
