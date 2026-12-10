@@ -67,3 +67,40 @@ export const dropMemoRows = internalMutation({
     return { dropped, cursor: page.continueCursor, isDone: page.isDone };
   },
 });
+
+/**
+ * Deletes one tracker with its entities, runs and linked-record rows (the evidence rows themselves stay).
+ * Run from the Convex CLI; repeat until it returns done: true, e.g.
+ *   npx convex run admin:deleteWatchlist '{"watchlistId": 4}'
+ */
+export const deleteWatchlist = internalMutation({
+  args: { watchlistId: v.number() },
+  handler: async (ctx, { watchlistId }) => {
+    const runs = await ctx.db
+      .query("watchlist_runs")
+      .withIndex("by_watchlist", (q) => q.eq("watchlist_id", watchlistId))
+      .collect();
+    let budget = 2000;
+    for (const run of runs) {
+      const links = await ctx.db
+        .query("watchlist_run_transactions")
+        .withIndex("by_run_txn", (q) => q.eq("watchlist_run_id", run.id))
+        .take(budget);
+      for (const link of links) await ctx.db.delete(link._id);
+      budget -= links.length;
+      if (budget <= 0) return { done: false, deleted_links: 2000 };
+    }
+    for (const run of runs) await ctx.db.delete(run._id);
+    const entities = await ctx.db
+      .query("watchlist_entities")
+      .withIndex("by_watchlist", (q) => q.eq("watchlist_id", watchlistId))
+      .collect();
+    for (const entity of entities) await ctx.db.delete(entity._id);
+    const watchlist = await ctx.db
+      .query("watchlists")
+      .withIndex("by_num", (q) => q.eq("id", watchlistId))
+      .unique();
+    if (watchlist) await ctx.db.delete(watchlist._id);
+    return { done: true, removed: Boolean(watchlist) };
+  },
+});
