@@ -536,7 +536,7 @@ export const createWatchlist = internalMutation({
       const name = String(entity.entity_name || "").trim();
       if (!name) continue;
       const notes: Record<string, string> = {};
-      for (const key of ["candidate_id", "committee_id"]) if (entity[key]) notes[key] = entity[key];
+      for (const key of ["candidate_id", "committee_id", "filer_id", "track_giving"]) if (entity[key]) notes[key] = String(entity[key]);
       await ctx.db.insert("watchlist_entities", {
         id: await nextId(ctx, "watchlist_entities"),
         watchlist_id: id,

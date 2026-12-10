@@ -43,6 +43,7 @@ export function buildFecRequestParams(filters: Record<string, any>, apiKey?: str
   if (apiKey) query.api_key = apiKey;
   for (const key of [
     "contributor_name",
+    "contributor_id",
     "contributor_employer",
     "contributor_state",
     "contributor_city",
@@ -153,6 +154,7 @@ export function normalizeFecRow(row: Record<string, any>) {
     contributor_employer: row.contributor_employer,
     contributor_occupation: row.contributor_occupation,
     contributor_city: row.contributor_city,
+    contributor_committee_id: row.contributor_id || null,
     contributor_state: row.contributor_state,
     contributor_zip: row.contributor_zip,
     committee_id: row.committee_id,
@@ -195,13 +197,16 @@ export async function fetchFecTransactions(
   const seen = new Set<string>();
   while (fetched < maxRecords) {
     const data = await requestWithRetries(buildFecRequestParams(filters, key, lastIndexes));
-    const results: any[] = data.results || [];
+    // Memo entries (memo_code "X") restate amounts itemized elsewhere, such as a conduit's
+    // attribution totals for earmarked gifts; FEC totals exclude them, so do we.
+    const results: any[] = (data.results || []).filter((r: any) => r.memo_code !== "X");
+    const rawCount: number = (data.results || []).length;
     pages += 1;
     const pageRecords = results.slice(0, maxRecords - fetched).map(normalizeFecRow);
     fetched += pageRecords.length;
     if (pageRecords.length) await onPage(pageRecords);
     const cursor = data.pagination?.last_indexes;
-    if (!results.length || !cursor) break;
+    if (!rawCount || !cursor) break;
     const cursorKey = JSON.stringify(Object.entries(cursor).sort());
     if (seen.has(cursorKey)) {
       errors.push("OpenFEC pagination cursor repeated; ingestion stopped to avoid an infinite loop.");

@@ -65,18 +65,29 @@ function fecQueriesForWatchlist(watchlist: Watchlist) {
   const base = baseWatchlistFilters(watchlist);
   const entities = watchlist.entities;
   const maxRecords = Math.max(1, Math.min(Number(watchlist.max_records || 250), 5000));
-  const perEntity = Math.max(25, Math.min(500, Math.floor(maxRecords / Math.max(1, entities.length))));
+  const perEntity = Math.max(25, Math.min(2500, Math.floor(maxRecords / Math.max(1, entities.length))));
   const queries: Record<string, any>[] = [];
   for (const entity of entities) {
     const notes = entity.notes || {};
     const type = (entity.entity_type || "").toUpperCase();
     const query: Record<string, any> = {};
-    for (const [k, v] of Object.entries(base)) if (v !== null && v !== undefined && v !== "" && v !== "All") query[k] = v;
+    for (const [k, v] of Object.entries(base)) if (v !== null && v !== undefined && v !== "" && v !== "All") query[k === "state" ? "contributor_state" : k] = v;
     query.max_records = perEntity;
     query.per_page = 100;
     if (base.cycle) query.two_year_transaction_period = String(base.cycle);
     if (["EMPLOYER_SIGNAL", "COMPANY_SIGNAL", "BUSINESS"].includes(type)) query.contributor_employer = entity.entity_name;
-    else if (notes.committee_id || /^C\d{8}$/i.test(entity.entity_name.trim())) query.committee_id = notes.committee_id || entity.entity_name.trim();
+    else if (notes.committee_id || /^C\d{8}$/i.test(entity.entity_name.trim())) {
+      const committeeId = notes.committee_id || entity.entity_name.trim();
+      query.committee_id = committeeId;
+      if (notes.track_giving) {
+        // The PAC's own contributions to candidates and other committees: reported by the recipients,
+        // with the PAC as contributor. Its address is not the tracker's state, so no state filter here.
+        const { contributor_state, committee_id, ...rest } = query;
+        void contributor_state;
+        void committee_id;
+        queries.push({ ...rest, contributor_id: committeeId });
+      }
+    }
     else if (notes.candidate_id || /^[HSP]\d[A-Z0-9]{7}$/i.test(entity.entity_name.trim())) query.candidate_id = notes.candidate_id || entity.entity_name.trim();
     else continue;
     queries.push(query);

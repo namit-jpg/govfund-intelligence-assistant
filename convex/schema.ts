@@ -20,6 +20,7 @@ export const transactionFields = {
   contributor_name_masked: optStr,
   contributor_name_hash: optStr,
   contributor_employer: optStr,
+  contributor_committee_id: optStr, // FEC ID of the committee that gave, when the contributor is a PAC
   contributor_entity_name: optStr,
   contributor_occupation: optStr,
   contributor_city: optStr,

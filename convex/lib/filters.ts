@@ -94,7 +94,7 @@ function matchesWatchlistEntities(row: Record<string, any>, entities: WatchlistE
     ) {
       return true;
     }
-    if (entity.committee_id && row.committee_id === entity.committee_id) return true;
+    if (entity.committee_id && (row.committee_id === entity.committee_id || row.contributor_committee_id === entity.committee_id)) return true;
     if (entity.candidate_id && row.candidate_id === entity.candidate_id) return true;
     if (/^C\d{8}$/i.test(name)) {
       if (row.committee_id === name) return true;

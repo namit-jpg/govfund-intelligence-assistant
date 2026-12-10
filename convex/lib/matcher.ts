@@ -67,6 +67,7 @@ export function matchTransactionToWatchlist(transaction: Record<string, any>, wa
   for (const entity of entities) {
     for (const [idKey, field] of [
       ["committee_id", "committee_id"],
+      ["committee_id", "contributor_committee_id"],
       ["candidate_id", "candidate_id"],
     ] as const) {
       const id = entity[idKey];
