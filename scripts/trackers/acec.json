@@ -1,0 +1,26 @@
+[
+  {
+    "name": "ACEC National – Engineering",
+    "description": "American Council of Engineering Companies national PAC (ACEC/PAC): who funds it and who it funds. Source: acec.org.",
+    "watchlist_type": "donation_monitor",
+    "cadence": "monthly",
+    "max_records": 5000,
+    "filters": { "cadence": "monthly", "date_from": "2023-01-01", "max_records": 5000 },
+    "entities": [
+      { "entity_name": "C00010868", "entity_type": "COMMITTEE", "committee_id": "C00010868", "track_giving": "true", "slice_by_cycle": "true" },
+      { "entity_name": "American Council of Engineering Companies", "entity_type": "EMPLOYER_SIGNAL" }
+    ]
+  },
+  {
+    "name": "ACEC Illinois – Engineering",
+    "description": "Illinois donors to the national ACEC/PAC (FEC). The Illinois state PAC, American Council of Engineering Companies of IL PAC (Illinois State Board of Elections committee 1280), is tracked once the state source is loaded. Source: acecil.org.",
+    "watchlist_type": "donation_monitor",
+    "cadence": "monthly",
+    "max_records": 5000,
+    "filters": { "cadence": "monthly", "date_from": "2023-01-01", "max_records": 5000 },
+    "entities": [
+      { "entity_name": "C00010868", "entity_type": "COMMITTEE", "committee_id": "C00010868", "state": "IL", "slice_by_cycle": "true" },
+      { "entity_name": "American Council of Engineering Companies of IL PAC", "entity_type": "RECIPIENT", "filer_id": "ISBE-1280" }
+    ]
+  }
+]

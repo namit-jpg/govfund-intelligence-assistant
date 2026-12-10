@@ -41,6 +41,7 @@ function entityClauses(watchlist: Watchlist): WatchlistEntityClause[] {
     entity_type: e.entity_type,
     committee_id: e.notes?.committee_id ?? null,
     candidate_id: e.notes?.candidate_id ?? null,
+    state: e.notes?.state ?? null,
   }));
 }
 
@@ -79,6 +80,8 @@ function fecQueriesForWatchlist(watchlist: Watchlist) {
     else if (notes.committee_id || /^C\d{8}$/i.test(entity.entity_name.trim())) {
       const committeeId = notes.committee_id || entity.entity_name.trim();
       query.committee_id = committeeId;
+      // Entity-level state (e.g. Texas donors to the national PAC) overrides the tracker-wide filter.
+      if (notes.state) query.contributor_state = String(notes.state).toUpperCase();
       if (notes.track_giving) {
         // The PAC's own contributions to candidates and other committees: reported by the recipients,
         // with the PAC as contributor. Its address is not the tracker's state, so no state filter here.
@@ -90,6 +93,15 @@ function fecQueriesForWatchlist(watchlist: Watchlist) {
     }
     else if (notes.candidate_id || /^[HSP]\d[A-Z0-9]{7}$/i.test(entity.entity_name.trim())) query.candidate_id = notes.candidate_id || entity.entity_name.trim();
     else continue;
+    if (notes.slice_by_cycle && !base.cycle) {
+      // OpenFEC returns newest records first, so one capped query would only reach the latest year or two.
+      // One query per two-year period gives every period its own cap.
+      const from = Number(String(base.min_date || "").slice(0, 4)) || new Date().getUTCFullYear() - 3;
+      const first = from % 2 === 0 ? from : from + 1;
+      const last = new Date().getUTCFullYear() + (new Date().getUTCFullYear() % 2);
+      for (let period = first; period <= last; period += 2) queries.push({ ...query, two_year_transaction_period: String(period) });
+      continue;
+    }
     queries.push(query);
   }
   return queries;

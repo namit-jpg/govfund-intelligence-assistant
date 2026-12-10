@@ -8,7 +8,12 @@ export type WatchlistEntityClause = {
   entity_type: string;
   committee_id?: string | null;
   candidate_id?: string | null;
+  /** Limits a committee entity to contributions from donors in this state (e.g. Texas donors to the national PAC). */
+  state?: string | null;
 };
+
+const stateOk = (row: Record<string, any>, entity: WatchlistEntityClause) =>
+  !entity.state || String(row.contributor_state || "").toUpperCase() === String(entity.state).toUpperCase();
 
 const ilike = (value: unknown, term: string) =>
   value !== null && value !== undefined && String(value).toLowerCase().includes(term.toLowerCase());
@@ -94,10 +99,10 @@ function matchesWatchlistEntities(row: Record<string, any>, entities: WatchlistE
     ) {
       return true;
     }
-    if (entity.committee_id && (row.committee_id === entity.committee_id || row.contributor_committee_id === entity.committee_id)) return true;
+    if (entity.committee_id && ((row.committee_id === entity.committee_id && stateOk(row, entity)) || row.contributor_committee_id === entity.committee_id)) return true;
     if (entity.candidate_id && row.candidate_id === entity.candidate_id) return true;
     if (/^C\d{8}$/i.test(name)) {
-      if (row.committee_id === name) return true;
+      if (row.committee_id === name && stateOk(row, entity)) return true;
     } else if (/^[HSP]\d[A-Z0-9]{7}$/i.test(name)) {
       if (row.candidate_id === name) return true;
     }

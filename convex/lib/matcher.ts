@@ -71,6 +71,8 @@ export function matchTransactionToWatchlist(transaction: Record<string, any>, wa
       ["candidate_id", "candidate_id"],
     ] as const) {
       const id = entity[idKey];
+      // A state-scoped committee entity only matches donors from that state (receipts side, not the PAC's own giving).
+      if (field === "committee_id" && entity.state && String(transaction.contributor_state || "").toUpperCase() !== String(entity.state).toUpperCase()) continue;
       if (id && transaction[field] && String(transaction[field]).toUpperCase() === String(id).toUpperCase()) {
         return {
           matched_entity_name: entity.entity_name,
