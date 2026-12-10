@@ -62,6 +62,9 @@ export function watchlistFilters(watchlist: Watchlist, extra?: Filters): Filters
   return { ...baseWatchlistFilters(watchlist), ...(extra || {}), watchlist_entities: entityClauses(watchlist) };
 }
 
+/** Per-query record cap for `slice_by_cycle` entities. */
+const SLICE_CAP = 5000;
+
 function fecQueriesForWatchlist(watchlist: Watchlist) {
   const base = baseWatchlistFilters(watchlist);
   const entities = watchlist.entities;
@@ -72,6 +75,7 @@ function fecQueriesForWatchlist(watchlist: Watchlist) {
     const notes = entity.notes || {};
     const type = (entity.entity_type || "").toUpperCase();
     const query: Record<string, any> = {};
+    const extra: Record<string, any>[] = [];
     for (const [k, v] of Object.entries(base)) if (v !== null && v !== undefined && v !== "" && v !== "All") query[k === "state" ? "contributor_state" : k] = v;
     query.max_records = perEntity;
     query.per_page = 100;
@@ -88,27 +92,29 @@ function fecQueriesForWatchlist(watchlist: Watchlist) {
         const { contributor_state, committee_id, ...rest } = query;
         void contributor_state;
         void committee_id;
-        queries.push({ ...rest, contributor_id: committeeId });
+        extra.push({ ...rest, contributor_id: committeeId });
       }
     }
     else if (notes.candidate_id || /^[HSP]\d[A-Z0-9]{7}$/i.test(entity.entity_name.trim())) query.candidate_id = notes.candidate_id || entity.entity_name.trim();
     else continue;
-    if (notes.slice_by_cycle && !base.cycle) {
-      // OpenFEC returns newest records first, so one capped query would only reach the latest year or two.
-      // One query per two-year period gives every period its own cap.
-      const from = Number(String(base.min_date || "").slice(0, 4)) || new Date().getUTCFullYear() - 3;
-      const first = from % 2 === 0 ? from : from + 1;
-      const last = new Date().getUTCFullYear() + (new Date().getUTCFullYear() % 2);
-      for (let period = first; period <= last; period += 2) queries.push({ ...query, two_year_transaction_period: String(period) });
-      continue;
+    for (const variant of [query, ...extra]) {
+      if (notes.slice_by_cycle && !base.cycle) {
+        // OpenFEC returns newest records first, so one capped query only reaches the latest year or two.
+        // One query per two-year period gives every period its own, larger cap (the national PAC has
+        // roughly 4,600 itemized receipts per cycle).
+        const year = new Date().getUTCFullYear();
+        const from = Number(String(base.min_date || "").slice(0, 4)) || year - 3;
+        for (let period = from % 2 === 0 ? from : from + 1; period <= year + (year % 2); period += 2) {
+          queries.push({ ...variant, max_records: SLICE_CAP, two_year_transaction_period: String(period) });
+        }
+      } else queries.push(variant);
     }
-    queries.push(query);
   }
   return queries;
 }
 
 /** Rows linked to the latest tracker run; falls back to a live filter if the tracker never ran. */
-export async function linkedWatchlistTransactions(ctx: Pick<ActionCtx, "runQuery">, watchlist: Watchlist, limit = 10_000) {
+export async function linkedWatchlistTransactions(ctx: Pick<ActionCtx, "runQuery">, watchlist: Watchlist, limit = 20_000) {
   const ids = await ctx.runQuery(internal.db.latestRunTransactionIds, { watchlistId: watchlist.id, limit });
   if (ids === null) return await scanTransactions(ctx, watchlistFilters(watchlist), limit);
   if (!ids.length) return [];
@@ -133,7 +139,7 @@ export function matchedTransactionPayload(watchlist: Watchlist, rows: Record<str
 }
 
 async function linkMatchingTransactions(ctx: Ctx, watchlist: Watchlist, runId: number) {
-  const rows = await scanTransactions(ctx, watchlistFilters(watchlist), 10_000);
+  const rows = await scanTransactions(ctx, watchlistFilters(watchlist), 20_000);
   const payload = watchlistPayload(watchlist);
   const links = [];
   for (const row of rows) {
